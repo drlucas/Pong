@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="EuchredKingServer/EuchredKingServer.csproj" Id="0a5920a6-8fab-4058-ab53-68b89be86f14" />
+  <Project Path="Pong/Pong.csproj" />
+</Solution>
