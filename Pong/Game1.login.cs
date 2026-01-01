@@ -31,6 +31,7 @@ namespace EuchreSloshfest26
                 else _network.SendLogin(_regEmail, _regPass);
             }));
             _uiButtons.Add(new UIButton("BACK", new Rectangle(540, 570, 200, 50), () => _state = GameState.Welcome));
+ _uiButtons.Add(new UIButton("FORGOT PASSWORD", new Rectangle(540, 630, 200, 50), () => { _state = GameState.ForgotPassword; _errorMsg = ""; _msg = ""; }));
 
             if (ms.LeftButton == ButtonState.Pressed && _lastMS.LeftButton == ButtonState.Released)
             {
@@ -157,5 +158,75 @@ namespace EuchreSloshfest26
             if (ms.LeftButton == ButtonState.Pressed && _lastMS.LeftButton == ButtonState.Released) foreach (var btn in _uiButtons) if (btn.Bounds.Contains(ms.Position)) btn.OnClick?.Invoke();
             _lastMS = ms;
         }
-    }
+    
+
+ // --- VERIFY EMAIL / PASSWORD RESET UI (NEW) ---
+ private void UpdateVerifyEmailUI(MouseState ms)
+ {
+  _uiButtons.Clear();
+  _uiButtons.Add(new UIButton("SUBMIT CODE", new Rectangle(540, 520, 200, 50), () => { _network.SendVerifyEmail(_regEmail, _verifyCode); }));
+  _uiButtons.Add(new UIButton("BACK", new Rectangle(540, 590, 200, 50), () => { _state = GameState.Login; _errorMsg = ""; }));
+  if (ms.LeftButton == ButtonState.Pressed && _lastMS.LeftButton == ButtonState.Released)
+  {
+   foreach (var btn in _uiButtons) if (btn.Bounds.Contains(ms.Position)) btn.OnClick?.Invoke();
+  }
+ }
+
+ private void DrawVerifyEmailScreen()
+ {
+  _spriteBatch.DrawString(_font, "VERIFY YOUR EMAIL", new Vector2(520, 80), Color.Cyan);
+  _spriteBatch.DrawString(_font, "EMAIL:", new Vector2(440, 200), Color.White);
+  _spriteBatch.DrawString(_font, _regEmail, new Vector2(520, 200), Color.Gold);
+  _spriteBatch.DrawString(_font, "CODE:", new Vector2(440, 280), Color.White);
+  _spriteBatch.Draw(_pixel, new Rectangle(440, 320, 400, 40), Color.DarkBlue);
+  _spriteBatch.DrawString(_font, _verifyCode, new Vector2(450, 325), Color.White);
+  if (!string.IsNullOrEmpty(_errorMsg)) _spriteBatch.DrawString(_font, "ERROR: " + _errorMsg, new Vector2(440, 380), Color.Red);
+  else if (!string.IsNullOrEmpty(_msg)) _spriteBatch.DrawString(_font, _msg, new Vector2(440, 380), Color.Yellow);
+  foreach (var btn in _uiButtons) { _spriteBatch.Draw(_pixel, btn.Bounds, Color.DarkGreen); _spriteBatch.DrawString(_font, btn.Text, new Vector2(btn.Bounds.X + 10, btn.Bounds.Y + 10), Color.White); }
+ }
+
+ private void UpdateForgotPasswordUI(MouseState ms)
+ {
+  _uiButtons.Clear();
+  _uiButtons.Add(new UIButton("SEND RESET CODE", new Rectangle(540, 520, 240, 50), () => { _network.SendRequestPasswordReset(_regEmail); }));
+  _uiButtons.Add(new UIButton("BACK", new Rectangle(540, 590, 200, 50), () => { _state = GameState.Login; _errorMsg = ""; }));
+  if (ms.LeftButton == ButtonState.Pressed && _lastMS.LeftButton == ButtonState.Released)
+  {
+   foreach (var btn in _uiButtons) if (btn.Bounds.Contains(ms.Position)) btn.OnClick?.Invoke();
+  }
+ }
+
+ private void DrawForgotPasswordScreen()
+ {
+  _spriteBatch.DrawString(_font, "RESET PASSWORD", new Vector2(520, 80), Color.Cyan);
+  _spriteBatch.DrawString(_font, "EMAIL:", new Vector2(440, 260), Color.White);
+  _spriteBatch.Draw(_pixel, new Rectangle(440, 320, 400, 40), Color.DarkBlue);
+  _spriteBatch.DrawString(_font, _regEmail, new Vector2(450, 325), Color.White);
+  foreach (var btn in _uiButtons) { _spriteBatch.Draw(_pixel, btn.Bounds, Color.DarkGreen); _spriteBatch.DrawString(_font, btn.Text, new Vector2(btn.Bounds.X + 10, btn.Bounds.Y + 10), Color.White); }
+ }
+
+ private void UpdateResetPasswordUI(MouseState ms)
+ {
+  _uiButtons.Clear();
+  _uiButtons.Add(new UIButton("CONFIRM", new Rectangle(540, 560, 200, 50), () => { _network.SendResetPasswordConfirm(_regEmail, _resetCode, _resetNewPass); }));
+  _uiButtons.Add(new UIButton("BACK", new Rectangle(540, 630, 200, 50), () => { _state = GameState.Login; _errorMsg = ""; }));
+  if (ms.LeftButton == ButtonState.Pressed && _lastMS.LeftButton == ButtonState.Released)
+  {
+   foreach (var btn in _uiButtons) if (btn.Bounds.Contains(ms.Position)) btn.OnClick?.Invoke();
+  }
+ }
+
+ private void DrawResetPasswordScreen()
+ {
+  _spriteBatch.DrawString(_font, "ENTER RESET CODE", new Vector2(500, 80), Color.Cyan);
+  _spriteBatch.DrawString(_font, "CODE:", new Vector2(440, 260), Color.White);
+  _spriteBatch.Draw(_pixel, new Rectangle(440, 300, 400, 40), Color.DarkBlue);
+  _spriteBatch.DrawString(_font, _resetCode, new Vector2(450, 305), Color.White);
+  _spriteBatch.DrawString(_font, "NEW PASS:", new Vector2(440, 350), Color.White);
+  _spriteBatch.Draw(_pixel, new Rectangle(440, 380, 400, 40), Color.DarkBlue);
+  _spriteBatch.DrawString(_font, new string('*', _resetNewPass.Length), new Vector2(450, 385), Color.White);
+  foreach (var btn in _uiButtons) { _spriteBatch.Draw(_pixel, btn.Bounds, Color.DarkGreen); _spriteBatch.DrawString(_font, btn.Text, new Vector2(btn.Bounds.X + 10, btn.Bounds.Y + 10), Color.White); }
+ }
+ // --- END NEW UI ---
+}
 }

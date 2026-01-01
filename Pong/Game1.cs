@@ -12,7 +12,7 @@ using System.Threading.Tasks;
 namespace EuchreSloshfest26
 {
     // --- ENUMS & DATA ---
-    public enum GameState { Welcome, Settings, Achievements, Statistics, Help, Login, Admin, Lobby, Waiting, SelectingDealer, DealerCutConfirmed, Dealing, Bidding1, Bidding2, Discarding, Playing, RoundOver, GameOver, GameAborted }
+    public enum GameState { Welcome, Settings, Achievements, Statistics, Help, Login, VerifyEmail, ForgotPassword, ResetPassword, Admin, Lobby, Waiting, SelectingDealer, DealerCutConfirmed, Dealing, Bidding1, Bidding2, Discarding, Playing, RoundOver, GameOver, GameAborted }
     public enum Suit { Hearts = 0, Diamonds = 1, Clubs = 2, Spades = 3 }
     public enum Rank { Nine = 9, Ten = 10, Jack = 11, Queen = 12, King = 13, Ace = 14 }
     public enum AiSkill { Easy, Medium, Hard }
@@ -59,13 +59,16 @@ namespace EuchreSloshfest26
         private GameSettings _settings = new GameSettings();
         private NetManager _network = new NetManager();
 
-        public int LocalPlayerIndex = 0;
+        
+ private bool _tableStickTheDealer = true; // server-provided table rule (online)
+public int LocalPlayerIndex = 0;
         public string LoggedInName = "";
         public int LoggedInAvatar = 0;
         public string SessionID = "";
         public string[] PlayerNames = { "Seat 0", "Seat 1", "Seat 2", "Seat 3" };
 
         private int _selectedAvatar = 0; private string _regName = "", _regEmail = "", _regPass = ""; private int _activeInput = 0;
+ private string _verifyCode = ""; private string _resetCode = ""; private string _resetNewPass = ""; private int _resetActiveInput = 0;
         private List<Card> _deck, _table = new List<Card>(); private List<Card>[] _hands = new List<Card>[4]; private List<UIButton> _uiButtons = new List<UIButton>();
 
         private Card _upCard;
@@ -92,6 +95,7 @@ namespace EuchreSloshfest26
 
         public void SetState(GameState s) => _state = s;
         public void SetMessage(string s) => _msg = s;
+ public void SetError(string s) { _errorMsg = s ?? ""; _errorTimer = 0; }
 
         // --- CORE GAME METHODS ---
         public void EnterWaitingRoom(int seat, int count) { LocalPlayerIndex = seat; _msg = $"WAITING FOR PLAYERS... ({count}/4)"; _state = GameState.Waiting; _hands[0].Clear(); _table.Clear(); }
@@ -107,8 +111,9 @@ namespace EuchreSloshfest26
         public void TriggerCardShake(int cardId) { foreach (var c in _hands[LocalPlayerIndex]) { int myId = (int)c.Suit * 6 + ((int)c.Rank - 9); if (myId == cardId) { c.Shake(); if (_settings.SoundEnabled && _sfxPester != null) _sfxPester.Play(); return; } } }
         public void ShowChatBubble(string name, string text) { for (int i = 0; i < 4; i++) { if (PlayerNames[i] == name) { _chatBubbles.Add(new ChatBubble { Text = text, Timer = 4000, SeatIndex = i }); return; } } }
 
-        public void StartOnlineGame(int dealerIndex, List<int> cutIds, List<int> handIds, List<string> names = null)
+        public void StartOnlineGame(int dealerIndex, List<int> cutIds, List<int> handIds, List<string> names = null, bool stickDealer = true)
         {
+ 			_tableStickTheDealer = stickDealer;
             _dealer = dealerIndex; _showQuitConfirm = false; _pendingDeck = handIds;
             if (names != null && names.Count == 4) PlayerNames = names.ToArray();
             if (cutIds != null && cutIds.Count > 0) { ResetGame(); SetupVisualCut(cutIds); }
@@ -128,7 +133,104 @@ namespace EuchreSloshfest26
 
         protected override void Initialize() { for (int i = 0; i < 4; i++) _hands[i] = new List<Card>(); LoadData(); if (!string.IsNullOrEmpty(_settings.LastEmail) && !string.IsNullOrEmpty(_settings.LastPassword)) { _attemptingAutoLogin = true; _autoLoginFailed = false; _autoLoginTotalTime = 0; } base.Initialize(); }
         protected override void LoadContent() { _spriteBatch = new SpriteBatch(GraphicsDevice); _font = Content.Load<SpriteFont>("ScoreFont"); _pixel = new Texture2D(GraphicsDevice, 1, 1); _pixel.SetData(new[] { Color.White }); _cardSheet = Content.Load<Texture2D>("cardsLarge_tilemap"); try { _achievementSheet = Content.Load<Texture2D>("achievements_sheet"); } catch { } try { _titleScreen = Content.Load<Texture2D>("LOGO-EuchredKing"); } catch { } try { _sfxSnap = Content.Load<SoundEffect>("card_snap"); _sfxShuffle = Content.Load<SoundEffect>("shuffle"); } catch { } }
-        private void OnTextInput(object sender, TextInputEventArgs e) { if (!IsActive) return; if (_isChatting || _state == GameState.Lobby) { if (e.Key == Keys.Enter) { if (!string.IsNullOrWhiteSpace(_chatInput)) { _network.SendChat(_chatInput); _chatInput = ""; } _isChatting = false; return; } if (e.Key == Keys.Back && _chatInput.Length > 0) _chatInput = _chatInput[..^1]; else if (_font.Characters.Contains(e.Character)) _chatInput += e.Character; return; } if (IsGameActive() && e.Key == Keys.Enter) { _isChatting = true; return; } if (_state != GameState.Login) return; if (e.Key == Keys.Enter) { if (_regName.Length > 0) _network.SendRegister(_regName, _regEmail, _regPass, _selectedAvatar); else _network.SendLogin(_regEmail, _regPass); return; } if (e.Key == Keys.Back) { if (_activeInput == 0 && _regName.Length > 0) _regName = _regName[..^1]; if (_activeInput == 1 && _regEmail.Length > 0) _regEmail = _regEmail[..^1]; if (_activeInput == 2 && _regPass.Length > 0) _regPass = _regPass[..^1]; } else if (e.Key == Keys.Tab) _activeInput = (_activeInput + 1) % 3; else if (_font.Characters.Contains(e.Character)) { if (_activeInput == 0) _regName += e.Character; if (_activeInput == 1) _regEmail += e.Character; if (_activeInput == 2) _regPass += e.Character; } }
+        private void OnTextInput(object sender, TextInputEventArgs e)
+ {
+  if (!IsActive) return;
+
+  // Lobby chat typing
+  if (_isChatting || _state == GameState.Lobby)
+  {
+   if (e.Key == Keys.Enter)
+   {
+    if (!string.IsNullOrWhiteSpace(_chatInput))
+    {
+     _network.SendChat(_chatInput);
+     _chatInput = "";
+    }
+    _isChatting = false;
+    return;
+   }
+
+   if (e.Key == Keys.Back && _chatInput.Length > 0)
+    _chatInput = _chatInput.Substring(0, _chatInput.Length - 1);
+   else if (_font.Characters.Contains(e.Character))
+    _chatInput += e.Character;
+
+   return;
+  }
+
+  // Enter starts chat during a game
+  if (IsGameActive() && e.Key == Keys.Enter)
+  {
+   _isChatting = true;
+   return;
+  }
+
+  // Auth screens (Login / Verify / Forgot / Reset)
+  if (_state == GameState.VerifyEmail)
+  {
+   if (e.Key == Keys.Enter) { _network.SendVerifyEmail(_regEmail, _verifyCode); return; }
+   if (e.Key == Keys.Back && _verifyCode.Length > 0) _verifyCode = _verifyCode.Substring(0, _verifyCode.Length - 1);
+   else if (char.IsDigit(e.Character) && _verifyCode.Length < 6) _verifyCode += e.Character;
+   return;
+  }
+
+  if (_state == GameState.ForgotPassword)
+  {
+   if (e.Key == Keys.Enter) { _network.SendRequestPasswordReset(_regEmail); return; }
+   if (e.Key == Keys.Back && _regEmail.Length > 0) _regEmail = _regEmail.Substring(0, _regEmail.Length - 1);
+   else if (_font.Characters.Contains(e.Character)) _regEmail += e.Character;
+   return;
+  }
+
+  if (_state == GameState.ResetPassword)
+  {
+   if (e.Key == Keys.Enter) { _network.SendResetPasswordConfirm(_regEmail, _resetCode, _resetNewPass); return; }
+   if (e.Key == Keys.Tab) { _resetActiveInput = (_resetActiveInput + 1) % 2; return; }
+
+   if (e.Key == Keys.Back)
+   {
+    if (_resetActiveInput == 0 && _resetCode.Length > 0) _resetCode = _resetCode.Substring(0, _resetCode.Length - 1);
+    if (_resetActiveInput == 1 && _resetNewPass.Length > 0) _resetNewPass = _resetNewPass.Substring(0, _resetNewPass.Length - 1);
+    return;
+   }
+
+   if (_resetActiveInput == 0)
+   {
+    if (char.IsDigit(e.Character) && _resetCode.Length < 6) _resetCode += e.Character;
+   }
+   else
+   {
+    if (_font.Characters.Contains(e.Character)) _resetNewPass += e.Character;
+   }
+   return;
+  }
+
+  // Login screen inputs
+  if (_state != GameState.Login) return;
+
+  if (e.Key == Keys.Enter)
+  {
+   if (_regName.Length > 0) _network.SendRegister(_regName, _regEmail, _regPass, _selectedAvatar);
+   else _network.SendLogin(_regEmail, _regPass);
+   return;
+  }
+
+  if (e.Key == Keys.Back)
+  {
+   if (_activeInput == 0 && _regName.Length > 0) _regName = _regName.Substring(0, _regName.Length - 1);
+   if (_activeInput == 1 && _regEmail.Length > 0) _regEmail = _regEmail.Substring(0, _regEmail.Length - 1);
+   if (_activeInput == 2 && _regPass.Length > 0) _regPass = _regPass.Substring(0, _regPass.Length - 1);
+  }
+  else if (e.Key == Keys.Tab) _activeInput = (_activeInput + 1) % 3;
+  else if (_font.Characters.Contains(e.Character))
+  {
+   if (_activeInput == 0) _regName += e.Character;
+   if (_activeInput == 1) _regEmail += e.Character;
+   if (_activeInput == 2) _regPass += e.Character;
+  }
+ }
+
         private void LoadData() { try { if (File.Exists("stats.json")) _stats = JsonSerializer.Deserialize<GameStats>(File.ReadAllText("stats.json")); } catch { } try { if (File.Exists("settings.json")) _settings = JsonSerializer.Deserialize<GameSettings>(File.ReadAllText("settings.json")); } catch { } }
         private void SaveData() { try { File.WriteAllText("stats.json", JsonSerializer.Serialize(_stats)); File.WriteAllText("settings.json", JsonSerializer.Serialize(_settings)); } catch { } }
 
@@ -160,6 +262,9 @@ namespace EuchreSloshfest26
                 case GameState.Statistics: UpdateStatisticsUI(ms); break;
                 case GameState.Help: UpdateHelpUI(ms); break;
                 case GameState.Login: UpdateLoginUI(ms); break;
+ case GameState.VerifyEmail: UpdateVerifyEmailUI(ms); break;
+ case GameState.ForgotPassword: UpdateForgotPasswordUI(ms); break;
+ case GameState.ResetPassword: UpdateResetPasswordUI(ms); break;
                 case GameState.Admin: UpdateAdminUI(ms); break;
                 case GameState.Lobby: UpdateLobbyUI(ms); break;
                 case GameState.Waiting: UpdateWaitingUI(ms); break;
@@ -212,7 +317,7 @@ namespace EuchreSloshfest26
         }
 
         private void UpdateDealing(GameTime gt) { if (_deck == null || _deck.Count < 20) return; int delay = _settings.Speed == GameSpeed.Fast ? 20 : (_settings.Speed == GameSpeed.Slow ? 300 : 100); if ((_timer += gt.ElapsedGameTime.TotalMilliseconds) > delay) { _timer = 0; int dc = _hands.Sum(h => h.Count); if (dc < 20) { int t = dc % 4; _hands[t].Add(_deck[dc]); UpdateHandTargets(t); if (_settings.SoundEnabled && _sfxShuffle != null) _sfxShuffle.Play(); } else { _upCard = _deck[20]; _upCard.TargetPos = new Vector2(600, 240); _state = GameState.Bidding1; _msg = ""; _turn = (_dealer + 1) % 4; for (int i = 0; i < 4; i++) SortHand(i); } } }
-        private void UpdateBidding(MouseState ms, GameTime gt) { _uiButtons.Clear(); if (_turn == LocalPlayerIndex) { if (_state == GameState.Bidding1) { _uiButtons.Add(new UIButton("ORDER UP", new Rectangle(300, 440, 150, 40), () => OrderUp(_upCard.Suit, false, true))); _uiButtons.Add(new UIButton("ALONE", new Rectangle(460, 440, 150, 40), () => OrderUp(_upCard.Suit, true, true))); _uiButtons.Add(new UIButton("PASS", new Rectangle(620, 440, 150, 40), () => Pass(true))); } else { _uiButtons.Add(new UIButton("S", new Rectangle(350, 440, 50, 40), () => CallTrump(Suit.Spades, true))); _uiButtons.Add(new UIButton("H", new Rectangle(410, 440, 50, 40), () => CallTrump(Suit.Hearts, true))); _uiButtons.Add(new UIButton("C", new Rectangle(470, 440, 50, 40), () => CallTrump(Suit.Clubs, true))); _uiButtons.Add(new UIButton("D", new Rectangle(530, 440, 50, 40), () => CallTrump(Suit.Diamonds, true))); if (!(_settings.StickTheDealer && LocalPlayerIndex == _dealer)) _uiButtons.Add(new UIButton("PASS", new Rectangle(600, 440, 150, 40), () => Pass(true))); else _msg = "STICK THE DEALER! CALL IT."; } if (ms.LeftButton == ButtonState.Pressed && _lastMS.LeftButton == ButtonState.Released) foreach (var btn in _uiButtons) if (btn.Bounds.Contains(ms.Position)) btn.OnClick?.Invoke(); } }
+        private void UpdateBidding(MouseState ms, GameTime gt) { _uiButtons.Clear(); if (_turn == LocalPlayerIndex) { if (_state == GameState.Bidding1) { _uiButtons.Add(new UIButton("ORDER UP", new Rectangle(300, 440, 150, 40), () => OrderUp(_upCard.Suit, false, true))); _uiButtons.Add(new UIButton("ALONE", new Rectangle(460, 440, 150, 40), () => OrderUp(_upCard.Suit, true, true))); _uiButtons.Add(new UIButton("PASS", new Rectangle(620, 440, 150, 40), () => Pass(true))); } else { _uiButtons.Add(new UIButton("S", new Rectangle(350, 440, 50, 40), () => CallTrump(Suit.Spades, true))); _uiButtons.Add(new UIButton("H", new Rectangle(410, 440, 50, 40), () => CallTrump(Suit.Hearts, true))); _uiButtons.Add(new UIButton("C", new Rectangle(470, 440, 50, 40), () => CallTrump(Suit.Clubs, true))); _uiButtons.Add(new UIButton("D", new Rectangle(530, 440, 50, 40), () => CallTrump(Suit.Diamonds, true))); bool stickRule = _network.IsConnected ? _tableStickTheDealer : _settings.StickTheDealer; if (!(stickRule && LocalPlayerIndex == _dealer)) _uiButtons.Add(new UIButton("PASS", new Rectangle(600, 440, 150, 40), () => Pass(true))); else _msg = "STICK THE DEALER! CALL IT."; } if (ms.LeftButton == ButtonState.Pressed && _lastMS.LeftButton == ButtonState.Released) foreach (var btn in _uiButtons) if (btn.Bounds.Contains(ms.Position)) btn.OnClick?.Invoke(); } }
         private void UpdateCutConfirmedUI(MouseState ms) { _uiButtons.Clear(); _uiButtons.Add(new UIButton("START ROUND", new Rectangle(500, 400, 280, 60), () => StartNewRound(_pendingDeck))); if (ms.LeftButton == ButtonState.Pressed && _lastMS.LeftButton == ButtonState.Released) foreach (var btn in _uiButtons) if (btn.Bounds.Contains(ms.Position)) btn.OnClick?.Invoke(); }
         private void UpdateAbortedUI(MouseState ms) { _uiButtons.Clear(); _uiButtons.Add(new UIButton("RETURN TO LOBBY", new Rectangle(500, 400, 280, 60), () => { _state = GameState.Lobby; _network.RequestTableList(); })); if (ms.LeftButton == ButtonState.Pressed && _lastMS.LeftButton == ButtonState.Released) foreach (var btn in _uiButtons) if (btn.Bounds.Contains(ms.Position)) btn.OnClick?.Invoke(); }
         private void UpdateHelpUI(MouseState ms) { _uiButtons.Clear(); _uiButtons.Add(new UIButton("BACK", new Rectangle(540, 600, 200, 50), () => _state = GameState.Welcome)); if (ms.LeftButton == ButtonState.Pressed && _lastMS.LeftButton == ButtonState.Released) foreach (var btn in _uiButtons) if (btn.Bounds.Contains(ms.Position)) btn.OnClick?.Invoke(); }
@@ -396,10 +501,19 @@ namespace EuchreSloshfest26
             if (IsGameActive()) { _spriteBatch.Draw(_pixel, _tableBox, new Color(10, 50, 20)); Rectangle qb = new Rectangle(1150, 10, 100, 40); _spriteBatch.Draw(_pixel, qb, Color.Red); _spriteBatch.DrawString(_font, "QUIT", new Vector2(1165, 20), Color.White); }
 
             if (_state == GameState.Login) DrawLoginScreen();
+ else if (_state == GameState.VerifyEmail) DrawVerifyEmailScreen();
+ else if (_state == GameState.ForgotPassword) DrawForgotPasswordScreen();
+ else if (_state == GameState.ResetPassword) DrawResetPasswordScreen();
             else if (_state == GameState.Admin) DrawAdminScreen();
             else if (_state == GameState.Settings) DrawSettingsScreen();
             else if (_state == GameState.Achievements) DrawAchievementsScreen();
-            else if (_state == GameState.Help) DrawMenuScreen("HELP & RULES");
+            else if (_state == GameState.Help)
+ {
+ DrawMenuScreen("HELP & RULES");
+ _spriteBatch.DrawString(_font, " Goal: reach 10 points by taking tricks and winning hands.", new Vector2(250, 220), Color.White);
+ _spriteBatch.DrawString(_font, " Bidding: order up the upcard (round 1) or call another suit (round 2).", new Vector2(250, 255), Color.White);
+ _spriteBatch.DrawString(_font, " Multiplayer: log in - Lobby - join a table. Follow suit if you can!", new Vector2(250, 290), Color.White);
+ }
             else if (_state == GameState.Statistics) DrawStatisticsScreen();
             else if (_state == GameState.Lobby)
             {
